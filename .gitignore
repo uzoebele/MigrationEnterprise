@@ -1,0 +1,34 @@
+# PUBLIC REPO: anything not ignored here is visible to the world.
+
+# Terraform working files (downloaded providers, cache)
+.terraform/
+.terraform.tfstate.lock.info
+
+# Terraform state: lists everything built, can contain secrets
+*.tfstate
+*.tfstate.*
+
+# Saved plans: can contain secret values
+*.tfplan
+tfplan
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Your own input values (account IDs, names, sizes)
+*.tfvars
+*.tfvars.json
+
+# Secrets and keys
+.aws/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.ppk
+id_rsa*
+
+# Ansible leftovers
+*.retry

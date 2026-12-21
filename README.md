@@ -12,12 +12,12 @@ Review infrastructure changes with `terraform plan` from the relevant environmen
 
 **Last updated:** 2026-12-21
 **Deadline:** 2026-12-24 (72 hours)
-**Status:** Fresh start. The previous build was fully torn down (AWS resources, code and the old GitHub repo were deleted).
-**Next step:** Phase 1: create the new GitHub repo and `.gitignore`.
+**Status:** Phase 1 done. New public repo with branch protection on `main`, bootstrap state bucket + KMS key built, bootstrap state moved into S3.
+**Next step:** Add a PR check pipeline (fmt + validate), then Phase 2: testing infrastructure.
 
 ### Phases
 
-- [ ] **1. Foundation:** new GitHub repo, `.gitignore`, bootstrap state bucket + KMS key
+- [x] **1. Foundation:** new GitHub repo, `.gitignore`, bootstrap state bucket + KMS key
 - [ ] **2. Testing infrastructure:** network, NAT, server + SSM, database, load balancer
 - [ ] **3. Testing configuration:** Ansible installs WordPress + nginx over SSM
 - [ ] **4. Data migration:** move the legacy site's database and uploaded files into testing
@@ -40,6 +40,7 @@ Review infrastructure changes with `terraform plan` from the relevant environmen
 | Date | What we did | Problems / notes |
 |---|---|---|
 | 2026-12-21 | Tore down the old build and decided to restart from scratch. | Old build was half-applied and mixed Linux and Windows Terraform runs, which caused provider errors. |
+| 2026-12-21 | New public repo, branch protection (tested: direct push blocked with GH013), bootstrap built and its state migrated to S3. Merged PR #1. | Repo is public so free-plan branch protection works; backend values are in `backend.tf` (account ID is visible). |
 
 ### End-of-session checklist
 

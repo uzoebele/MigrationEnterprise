@@ -1,0 +1,37 @@
+# Runs on every pull request to main.
+# Only CHECKS the code: builds nothing, needs no AWS access.
+name: Terraform checks
+
+on:
+  pull_request:
+    branches: [main]
+
+# Least privilege: this job can only read the code.
+permissions:
+  contents: read
+
+jobs:
+  terraform-checks:
+    name: terraform-checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.13.3 # same version as on your PC
+
+      - name: Is the code tidy? (fmt)
+        run: terraform fmt -check -recursive -diff terraform
+
+      - name: Is the code valid? (validate)
+        run: |
+          for dir in terraform/*/; do
+            echo "::group::validate $dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done

@@ -16,9 +16,10 @@ tfplan
 crash.log
 crash.*.log
 
-# Your own input values (account IDs, names, sizes)
-*.tfvars
-*.tfvars.json
+# Per-environment terraform.tfvars ARE committed (sizes, CIDRs: no secrets).
+# Anything secret goes in a *.secret.tfvars file, which is never committed.
+*.secret.tfvars
+*.secret.tfvars.json
 
 # Secrets and keys
 .aws/

@@ -2,7 +2,7 @@
 
 environment = "testing"
 domain_name = "migrationent-lab.click"
-hostname    = "testing" # -> https://testing.migrationent-lab.click
+hostname    = "testing"      # -> https://testing.migrationent-lab.click
 vpc_cidr    = "10.10.0.0/16" # staging will be 10.20, prod 10.30
 
 app_port = 80 # WordPress's door: change it here and all 3 modules follow

@@ -30,6 +30,7 @@ jobs:
       - name: Is the code valid? (validate)
         run: |
           for dir in terraform/*/; do
+            [ "$dir" = "terraform/modules/" ] && continue # modules get checked through the environments that use them
             echo "::group::validate $dir"
             terraform -chdir="$dir" init -backend=false -input=false
             terraform -chdir="$dir" validate

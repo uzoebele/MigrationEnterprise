@@ -10,15 +10,15 @@ Review infrastructure changes with `terraform plan` from the relevant environmen
 
 ## Progress
 
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-22
 **Deadline:** 2026-12-24 (72 hours)
-**Status:** Phase 1 done. New public repo with branch protection on `main`, bootstrap state bucket + KMS key built, bootstrap state moved into S3.
-**Next step:** Add a PR check pipeline (fmt + validate), then Phase 2: testing infrastructure.
+**Status:** Phase 2 done. Testing is live at https://testing.migrationent-lab.click (HTTP redirects to HTTPS; 502 until WordPress is installed).
+**Next step:** Phase 3: Ansible installs WordPress + nginx on the testing server over SSM.
 
 ### Phases
 
 - [x] **1. Foundation:** new GitHub repo, `.gitignore`, bootstrap state bucket + KMS key
-- [ ] **2. Testing infrastructure:** network, NAT, server + SSM, database, load balancer
+- [x] **2. Testing infrastructure:** network, NAT, server + SSM, database, load balancer
 - [ ] **3. Testing configuration:** Ansible installs WordPress + nginx over SSM
 - [ ] **4. Data migration:** move the legacy site's database and uploaded files into testing
 - [ ] **5. Staging and prod:** copy what works in testing (prod adds autoscaling)
@@ -41,6 +41,8 @@ Review infrastructure changes with `terraform plan` from the relevant environmen
 |---|---|---|
 | 2026-12-21 | Tore down the old build and decided to restart from scratch. | Old build was half-applied and mixed Linux and Windows Terraform runs, which caused provider errors. |
 | 2026-12-21 | New public repo, branch protection (tested: direct push blocked with GH013), bootstrap built and its state migrated to S3. Merged PR #1. | Repo is public so free-plan branch protection works; backend values are in `backend.tf` (account ID is visible). |
+| 2026-12-21 | PR check pipeline (fmt + validate), made it a required check on `main`. | Merged PR #2. |
+| 2026-12-22 | Testing built from 5 modules (network, security groups, ALB with HTTPS + DNS, EC2, RDS): 41 resources. HTTP→HTTPS 301 tested with curl. | Uses the existing `*.migrationent-lab.click` ACM cert and Route 53 zone. Costs ~$3–4/day while running. |
 
 ### End-of-session checklist
 

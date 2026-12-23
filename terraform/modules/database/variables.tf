@@ -12,7 +12,13 @@ variable "db_security_group_id" {
 
 variable "engine_version" {
   type    = string
-  default = "8.0"
+  default = "8.4" # 8.0 is past standard support (extra cost)
+}
+
+variable "secret_recovery_window_days" {
+  description = "Days a deleted secret can be restored. 0 = delete instantly (testing), 7-30 for prod."
+  type        = number
+  default     = 7
 }
 
 variable "instance_class" {

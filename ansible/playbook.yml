@@ -1,0 +1,118 @@
+# Installs WordPress on the server: nginx (web server) + PHP-FPM (runs PHP) + WordPress files.
+# Run from WSL, in the ansible/ folder:
+#   ansible-playbook -i inventory/testing/aws_ec2.yml playbook.yml
+
+- name: Install WordPress
+  hosts: wordpress
+  become: true
+
+  vars:
+    wp_root: /var/www/wordpress
+
+  tasks:
+    # ---------- 1. Software ----------
+    - name: Install nginx, PHP and the MySQL client
+      ansible.builtin.dnf:
+        name:
+          - nginx
+          - php-fpm
+          - php-mysqlnd
+          - php-gd
+          - php-mbstring
+          - php-xml
+          - php-intl
+          - php-opcache
+          - mariadb105 # mysql command, used once to create the WordPress DB user
+        state: present
+
+    # ---------- 2. PHP-FPM ----------
+    - name: Run PHP as the nginx user
+      ansible.builtin.lineinfile:
+        path: /etc/php-fpm.d/www.conf
+        regexp: "^{{ item }} ="
+        line: "{{ item }} = nginx"
+      loop: [user, group]
+      notify: Restart php-fpm
+
+    # ---------- 3. nginx ----------
+    - name: nginx config (WordPress site on port {{ app_port }})
+      ansible.builtin.template:
+        src: templates/nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        mode: "0644"
+        validate: nginx -t -c %s # refuse to install a broken config
+      notify: Reload nginx
+
+    # ---------- 4. WordPress files ----------
+    - name: Create the web folder
+      ansible.builtin.file:
+        path: /var/www
+        state: directory
+        mode: "0755"
+
+    - name: Download and unpack WordPress (first run only)
+      ansible.builtin.unarchive:
+        src: https://wordpress.org/latest.tar.gz
+        dest: /var/www
+        remote_src: true
+        owner: nginx
+        group: nginx
+        creates: "{{ wp_root }}/wp-settings.php"
+
+    # ---------- 5. Database user ----------
+    - name: Ask AWS for the database address and admin secret
+      amazon.aws.rds_instance_info:
+        db_instance_identifier: "{{ db_identifier }}"
+        region: "{{ aws_region }}"
+      delegate_to: localhost
+      become: false
+      register: rds
+
+    - name: Read DB logins from Secrets Manager (on your PC, kept in memory only)
+      ansible.builtin.set_fact:
+        db_host: "{{ rds.instances[0].endpoint.address }}"
+        db_master: "{{ lookup('amazon.aws.aws_secret', rds.instances[0].master_user_secret.secret_arn, region=aws_region) | from_json }}"
+        db_app: "{{ lookup('amazon.aws.aws_secret', db_app_secret_name, region=aws_region) | from_json }}"
+      no_log: true # never print passwords
+
+    - name: Create the WordPress DB user (can only use the wordpress database)
+      ansible.builtin.command:
+        cmd: mysql --ssl --host={{ db_host }} --user={{ db_master.username }}
+        stdin: |
+          CREATE USER IF NOT EXISTS '{{ db_app.username }}'@'%' IDENTIFIED BY '{{ db_app.password }}';
+          ALTER USER '{{ db_app.username }}'@'%' IDENTIFIED BY '{{ db_app.password }}';
+          GRANT ALL PRIVILEGES ON wordpress.* TO '{{ db_app.username }}'@'%';
+      environment:
+        MYSQL_PWD: "{{ db_master.password }}"
+      changed_when: false
+      no_log: true
+
+    # ---------- 6. wp-config.php ----------
+    - name: WordPress settings file (first run only, so security keys never change)
+      ansible.builtin.template:
+        src: templates/wp-config.php.j2
+        dest: "{{ wp_root }}/wp-config.php"
+        owner: nginx
+        group: nginx
+        mode: "0640" # only nginx can read the DB password
+        force: false
+      no_log: true
+
+    # ---------- 7. Start everything ----------
+    - name: Start PHP-FPM and nginx, and start them on every boot
+      ansible.builtin.service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop: [php-fpm, nginx]
+
+  handlers:
+    - name: Restart php-fpm
+      ansible.builtin.service:
+        name: php-fpm
+        state: restarted
+
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded

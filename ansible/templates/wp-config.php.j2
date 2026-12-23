@@ -1,0 +1,34 @@
+<?php
+// Managed by Ansible (created once). Holds the DB password: readable by nginx only.
+
+// ---------- Database: the website's own user, not the admin ----------
+define( 'DB_NAME',     'wordpress' );
+define( 'DB_USER',     '{{ db_app.username }}' );
+define( 'DB_PASSWORD', '{{ db_app.password }}' );
+define( 'DB_HOST',     '{{ db_host }}' );
+define( 'DB_CHARSET',  'utf8mb4' );
+define( 'DB_COLLATE',  '' );
+define( 'MYSQL_CLIENT_FLAGS', MYSQLI_CLIENT_SSL ); // encrypt traffic to the database
+
+// ---------- Security keys (random, unique to this site) ----------
+{{ lookup('ansible.builtin.url', 'https://api.wordpress.org/secret-key/1.1/salt/', split_lines=False) }}
+
+$table_prefix = 'wp_';
+
+// ---------- Behind the load balancer ----------
+// The ALB handles HTTPS and talks plain HTTP to this server. Tell WordPress the visitor used HTTPS,
+// otherwise it keeps redirecting to https:// forever.
+if ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && 'https' === $_SERVER['HTTP_X_FORWARDED_PROTO'] ) {
+	$_SERVER['HTTPS'] = 'on';
+}
+define( 'WP_HOME',    '{{ wp_site_url }}' );
+define( 'WP_SITEURL', '{{ wp_site_url }}' );
+
+// ---------- Hardening ----------
+define( 'DISALLOW_FILE_EDIT', true ); // no editing PHP code from the admin screen
+define( 'WP_DEBUG', false );
+
+if ( ! defined( 'ABSPATH' ) ) {
+	define( 'ABSPATH', __DIR__ . '/' );
+}
+require_once ABSPATH . 'wp-settings.php';

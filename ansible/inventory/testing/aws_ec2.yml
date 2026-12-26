@@ -1,0 +1,14 @@
+# Dynamic inventory: ask AWS "which servers are tagged as the testing WordPress server?"
+# No IP addresses written down anywhere: servers can come and go.
+plugin: amazon.aws.aws_ec2
+regions:
+  - eu-west-2
+filters:
+  "tag:Name": migrationent-testing-wordpress
+  instance-state-name: running
+hostnames:
+  - instance-id
+groups:
+  wordpress: true
+compose:
+  ansible_aws_ssm_instance_id: instance_id

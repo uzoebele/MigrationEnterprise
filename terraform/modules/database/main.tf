@@ -1,5 +1,9 @@
 # MySQL on RDS, in the database subnets, never public.
-# The admin password is created and stored by AWS Secrets Manager: it never appears in code or state.
+#
+# Two DB users:
+#   wpadmin   = admin. Password created + rotated every 7 days by AWS (Secrets Manager). Never used by the website.
+#   wordpress = the website's own user, only allowed into the "wordpress" database. Password below (no rotation).
+#               Ansible creates this user inside MySQL.
 
 resource "aws_db_subnet_group" "this" {
   name       = "${var.name_prefix}-db-subnets"
@@ -13,6 +17,9 @@ resource "aws_db_instance" "this" {
   engine         = "mysql"
   engine_version = var.engine_version
   instance_class = var.instance_class
+
+  # Never fall into paid "extended support" when a MySQL version gets old.
+  engine_lifecycle_support = "open-source-rds-extended-support-disabled"
 
   db_name                     = "wordpress"
   username                    = "wpadmin"
@@ -37,4 +44,24 @@ resource "aws_db_instance" "this" {
   final_snapshot_identifier = var.skip_final_snapshot ? null : "${var.name_prefix}-db-final"
 
   tags = { Name = "${var.name_prefix}-db" }
+}
+
+# ---------- The website's own DB user ----------
+resource "random_password" "app" {
+  length  = 32
+  special = false # letters + numbers only: no quoting problems in SQL or PHP
+}
+
+resource "aws_secretsmanager_secret" "app" {
+  name                    = "${var.name_prefix}/wordpress-db"
+  description             = "WordPress database user (only has access to the wordpress database)"
+  recovery_window_in_days = var.secret_recovery_window_days
+}
+
+resource "aws_secretsmanager_secret_version" "app" {
+  secret_id = aws_secretsmanager_secret.app.id
+  secret_string = jsonencode({
+    username = "wordpress"
+    password = random_password.app.result
+  })
 }

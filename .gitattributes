@@ -1,0 +1,6 @@
+# Store text files with Linux line endings (LF). The servers and GitHub Actions run Linux,
+# and Windows line endings (CRLF) break shell scripts and some config files.
+* text=auto eol=lf
+
+# Windows-only scripts keep Windows line endings.
+*.ps1 text eol=crlf

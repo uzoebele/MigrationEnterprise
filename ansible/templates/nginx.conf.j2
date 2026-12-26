@@ -1,0 +1,48 @@
+# Managed by Ansible: edits on the server get overwritten.
+user nginx;
+worker_processes auto;
+error_log /var/log/nginx/error.log notice;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+    sendfile      on;
+    keepalive_timeout 65;
+
+    server_tokens off;          # don't tell attackers the nginx version
+    client_max_body_size 64m;   # allow media uploads
+
+    # Log the visitor's real IP (the ALB puts it in X-Forwarded-For).
+    log_format main '$http_x_forwarded_for - [$time_local] "$request" $status $body_bytes_sent "$http_user_agent"';
+    access_log /var/log/nginx/access.log main;
+
+    server {
+        listen {{ app_port }} default_server;
+        server_name _;
+        root {{ wp_root }};
+        index index.php;
+
+        # Pretty WordPress links: anything that isn't a real file goes to index.php.
+        location / {
+            try_files $uri $uri/ /index.php?$args;
+        }
+
+        # Hand .php files to PHP-FPM.
+        location ~ \.php$ {
+            try_files $uri =404;
+            include fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            fastcgi_pass unix:/run/php-fpm/www.sock;
+        }
+
+        # Never serve hidden files (.git, .htaccess, ...).
+        location ~ /\. {
+            deny all;
+        }
+    }
+}

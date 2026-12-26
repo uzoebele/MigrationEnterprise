@@ -4,6 +4,10 @@ output "instance_id" {
 }
 
 output "role_name" {
-  description = "IAM role of the server (Ansible will add S3 access to it later)."
-  value       = aws_iam_role.app.name
+  value = aws_iam_role.app.name
+}
+
+output "ansible_bucket" {
+  description = "Private bucket Ansible uses to move files over SSM."
+  value       = aws_s3_bucket.ansible.id
 }

@@ -12,8 +12,8 @@ Review infrastructure changes with `terraform plan` from the relevant environmen
 
 **Last updated:** 2026-12-22
 **Deadline:** 2026-12-24 (72 hours)
-**Status:** Phase 2 done. Testing is live at https://testing.migrationent-lab.click (HTTP redirects to HTTPS; 502 until WordPress is installed).
-**Next step:** Phase 3: Ansible installs WordPress + nginx on the testing server over SSM.
+**Status:** Phase 3 in progress. Testing is DESTROYED to save money (rebuild with `terraform apply` in `terraform/testing`). Branch `feat/wp` has the Ansible playbook, DB 8.4 and the WordPress DB user; its PR check failed on formatting.
+**Next step:** run `terraform fmt -recursive terraform`, commit and push so the check passes; then `terraform apply`, then run the playbook from WSL: `ansible-playbook -i inventory/testing/aws_ec2.yml playbook.yml`.
 
 ### Phases
 

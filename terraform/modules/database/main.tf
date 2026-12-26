@@ -59,7 +59,7 @@ resource "aws_secretsmanager_secret" "app" {
 }
 
 resource "aws_secretsmanager_secret_version" "app" {
-  secret_id     = aws_secretsmanager_secret.app.id
+  secret_id = aws_secretsmanager_secret.app.id
   secret_string = jsonencode({
     username = "wordpress"
     password = random_password.app.result

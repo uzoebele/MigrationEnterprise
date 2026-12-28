@@ -1,0 +1,80 @@
+# MIGRATION BASELINE: count + fingerprint a WordPress site, save a report on your PC.
+# Run it on the OLD site before the move, and on the NEW site after. The reports must match.
+#
+# Run from WSL, in the ansible/ folder:
+#   before:  ansible-playbook -i inventory/legacy/aws_ec2.yml  baseline.yml -e target=legacy_wordpress
+#   after:   ansible-playbook -i inventory/testing/aws_ec2.yml baseline.yml -e target=wordpress
+#   compare: diff reports/baseline-legacy.txt reports/baseline-testing.txt
+#
+# A "fingerprint" is a SHA-256 hash: change one letter anywhere and the hash changes completely.
+# We fingerprint things that must NOT change in a migration (titles, slugs, users, comments, files),
+# not things that are supposed to change (the site URL).
+
+- name: Migration baseline report
+  hosts: "{{ target }}"
+  become: true
+
+  vars:
+    wp: /usr/local/bin/wp --allow-root --path={{ wp_root }}
+
+  tasks:
+    - name: PHP on the command line (WP-CLI needs it)
+      ansible.builtin.dnf:
+        name: php-cli
+        state: present
+
+    - name: WP-CLI (WordPress's command-line tool)
+      ansible.builtin.get_url:
+        url: https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+        dest: /usr/local/bin/wp
+        mode: "0755"
+
+    - name: Count and fingerprint the site
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          WP="{{ wp }}"
+          echo "== COUNTS =="
+          echo "posts:       $($WP post list --post_type=post --post_status=any --format=count)"
+          echo "pages:       $($WP post list --post_type=page --post_status=any --format=count)"
+          echo "pictures:    $($WP post list --post_type=attachment --post_status=inherit --format=count)"
+          echo "comments:    $($WP comment list --format=count)"
+          echo "users:       $($WP user list --format=count)"
+          echo "upload files: $(find {{ wp_root }}/wp-content/uploads -type f | wc -l)"
+          echo
+          echo "== FINGERPRINTS (SHA-256) =="
+          echo "posts+pages: $($WP post list --post_type=post,page --post_status=any --fields=ID,post_title,post_name,post_status --orderby=ID --order=ASC --format=csv | sha256sum | cut -c1-64)"
+          echo "users:       $($WP user list --fields=ID,user_login,user_email,roles --orderby=ID --order=ASC --format=csv | sha256sum | cut -c1-64)"
+          echo "comments:    $($WP comment list --fields=comment_ID,comment_post_ID,comment_author,comment_content --orderby=comment_ID --order=ASC --format=csv | sha256sum | cut -c1-64)"
+          echo "upload files: $(cd {{ wp_root }}/wp-content/uploads && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)"
+      register: report
+      changed_when: false
+
+    - name: Versions (for information, these are allowed to differ)
+      ansible.builtin.shell:
+        cmd: |
+          echo "wordpress: $({{ wp }} core version)"
+          echo "php:       $(php -r 'echo PHP_VERSION;')"
+          echo "database:  $({{ wp }} db query 'SELECT VERSION()' --skip-column-names)"
+      register: versions
+      changed_when: false
+
+    - name: Reports folder on your PC
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/reports"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      become: false
+
+    - name: Save the report on your PC
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/reports/baseline-{{ site_label }}.txt"
+        mode: "0644"
+        content: "{{ report.stdout }}\n"
+      delegate_to: localhost
+      become: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        msg: "{{ (report.stdout + '\n\n== VERSIONS ==\n' + versions.stdout).split('\n') }}"

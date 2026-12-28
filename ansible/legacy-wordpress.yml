@@ -1,0 +1,182 @@
+# Builds the OLD company website on the legacy "on-prem" server: the thing we migrate FROM.
+# Like a typical old server, everything is on ONE box:
+#   nginx (web) + PHP-FPM (runs WordPress) + MariaDB (the database, local only)
+# Then it fills the site with sample content (posts, pages, comments, users, pictures),
+# so the migration has real data to move and check.
+#
+# Run from WSL, in the ansible/ folder:
+#   ansible-playbook -i inventory/legacy/aws_ec2.yml legacy-wordpress.yml
+
+- name: Build the legacy WordPress server
+  hosts: legacy_wordpress
+  become: true
+
+  vars:
+    wp: /usr/local/bin/wp --allow-root --path={{ wp_root }} # WP-CLI: WordPress's command-line tool
+    # The site's address = the server's private IP (reachable from AWS over the VPN).
+    wp_site_url: "http://{{ ansible_facts['default_ipv4']['address'] }}"
+
+  tasks:
+    # ---------- 1. Software ----------
+    - name: Install nginx, PHP and MariaDB
+      ansible.builtin.dnf:
+        name:
+          - nginx
+          - php-fpm
+          - php-cli # WP-CLI needs PHP on the command line
+          - php-mysqlnd
+          - php-gd
+          - php-mbstring
+          - php-xml
+          - php-intl
+          - php-opcache
+          - mariadb105-server # the database, on the same box (old-school)
+        state: present
+
+    # ---------- 2. Database ----------
+    # Listens on the office network address only (not public). The firewall (security group)
+    # lets in ONLY the AWS testing network, over the VPN, for the migration.
+    - name: Database listens on the office network address
+      ansible.builtin.copy:
+        dest: /etc/my.cnf.d/zz-legacy.cnf
+        mode: "0644"
+        content: |
+          [mysqld]
+          bind-address = {{ ansible_facts['default_ipv4']['address'] }}
+      notify: Restart MariaDB
+
+    - name: Start MariaDB, and start it on every boot
+      ansible.builtin.service:
+        name: mariadb
+        state: started
+        enabled: true
+
+    - name: Read the passwords from Secrets Manager (on your PC, kept in memory only)
+      ansible.builtin.set_fact:
+        legacy: "{{ lookup('amazon.aws.aws_secret', wordpress_secret_name, region=aws_region) | from_json }}"
+      no_log: true
+
+    # root logs in through the server's own login (unix socket), so no root password is needed.
+    - name: Create the wordpress database + user, and remove MariaDB's insecure defaults
+      ansible.builtin.command:
+        cmd: mysql
+        stdin: |
+          DELETE FROM mysql.global_priv WHERE User='';
+          DROP DATABASE IF EXISTS test;
+          CREATE DATABASE IF NOT EXISTS wordpress CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+          CREATE USER IF NOT EXISTS '{{ legacy.db_user }}'@'localhost' IDENTIFIED BY '{{ legacy.db_password }}';
+          ALTER USER '{{ legacy.db_user }}'@'localhost' IDENTIFIED BY '{{ legacy.db_password }}';
+          GRANT ALL PRIVILEGES ON wordpress.* TO '{{ legacy.db_user }}'@'localhost';
+          CREATE USER IF NOT EXISTS '{{ legacy.migrator_user }}'@'10.10.%' IDENTIFIED BY '{{ legacy.migrator_password }}';
+          ALTER USER '{{ legacy.migrator_user }}'@'10.10.%' IDENTIFIED BY '{{ legacy.migrator_password }}';
+          GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON wordpress.* TO '{{ legacy.migrator_user }}'@'10.10.%';
+          FLUSH PRIVILEGES;
+      changed_when: false # safe to run again: it always ends in the same state
+      no_log: true
+
+    # ---------- 3. PHP-FPM + nginx (same as testing) ----------
+    - name: Run PHP as the nginx user
+      ansible.builtin.lineinfile:
+        path: /etc/php-fpm.d/www.conf
+        regexp: "^{{ item }} ="
+        line: "{{ item }} = nginx"
+      loop: [user, group]
+      notify: Restart php-fpm
+
+    - name: nginx config (WordPress site on port {{ app_port }})
+      ansible.builtin.template:
+        src: templates/nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        mode: "0644"
+        validate: nginx -t -c %s
+      notify: Reload nginx
+
+    # ---------- 4. WordPress files ----------
+    - name: Create the web folder
+      ansible.builtin.file:
+        path: /var/www
+        state: directory
+        mode: "0755"
+
+    - name: Download and unpack WordPress (first run only)
+      ansible.builtin.unarchive:
+        src: https://wordpress.org/latest.tar.gz
+        dest: /var/www
+        remote_src: true
+        creates: "{{ wp_root }}/wp-settings.php"
+
+    - name: Install WP-CLI (WordPress's command-line tool)
+      ansible.builtin.get_url:
+        url: https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+        dest: /usr/local/bin/wp
+        mode: "0755"
+
+    # ---------- 5. Configure + install WordPress ----------
+    - name: Write wp-config.php (DB password goes in through stdin, never on the command line)
+      ansible.builtin.command:
+        cmd: "{{ wp }} config create --dbname=wordpress --dbuser={{ legacy.db_user }} --dbhost=localhost --prompt=dbpass"
+        stdin: "{{ legacy.db_password }}"
+        creates: "{{ wp_root }}/wp-config.php"
+      no_log: true
+
+    - name: Is WordPress installed yet?
+      ansible.builtin.command:
+        cmd: "{{ wp }} core is-installed"
+      register: wp_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Install WordPress (site title, admin user)
+      ansible.builtin.command:
+        cmd: >-
+          {{ wp }} core install --url={{ wp_site_url }} --title="{{ wp_title }}"
+          --admin_user={{ legacy.admin_user }} --admin_email=admin@legacy.example
+          --skip-email --prompt=admin_password
+        stdin: "{{ legacy.admin_password }}"
+      when: wp_installed.rc != 0
+      no_log: true
+
+    # ---------- 6. Sample content: the "company data" we will migrate ----------
+    - name: Add sample posts, pages, comments, users and pictures (first run only)
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          echo '<p>Legacy Company news. This post must survive the migration.</p>' | {{ wp }} post generate --post_content --count=20
+          {{ wp }} post generate --post_type=page --count=5
+          {{ wp }} comment generate --count=30
+          {{ wp }} user create alice alice@legacy.example --role=editor
+          {{ wp }} user create bob bob@legacy.example --role=author
+          {{ wp }} media import {{ wp_root }}/wp-includes/images/media/*.png
+          touch /var/www/.legacy-seeded
+        creates: /var/www/.legacy-seeded
+
+    - name: nginx owns the WordPress files (it needs to write uploads)
+      ansible.builtin.file:
+        path: "{{ wp_root }}"
+        owner: nginx
+        group: nginx
+        recurse: true
+
+    # ---------- 7. Start everything ----------
+    - name: Start PHP-FPM and nginx, and start them on every boot
+      ansible.builtin.service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop: [php-fpm, nginx]
+
+  handlers:
+    - name: Restart MariaDB
+      ansible.builtin.service:
+        name: mariadb
+        state: restarted
+
+    - name: Restart php-fpm
+      ansible.builtin.service:
+        name: php-fpm
+        state: restarted
+
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded

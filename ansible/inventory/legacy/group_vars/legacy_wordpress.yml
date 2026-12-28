@@ -1,0 +1,10 @@
+# ---------- The OLD company website (what we migrate FROM) ----------
+site_label: legacy # used in report names, e.g. reports/baseline-legacy.txt
+app_port: 80
+wp_root: /var/www/wordpress
+wp_title: Legacy Company Ltd
+
+migration_bucket: migrationent-legacy-migration-669977209932 # made by terraform/legacy/migration.tf
+
+# Secret NAME only (made by terraform/legacy/secrets.tf). Passwords are read at run time.
+wordpress_secret_name: migrationent-legacy/wordpress

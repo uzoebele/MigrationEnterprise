@@ -7,6 +7,8 @@ ansible_python_interpreter: /usr/bin/python3
 
 # ---------- Testing's settings (from `terraform output` in terraform/testing) ----------
 aws_region: eu-west-2
+site_label: testing # used in report names, e.g. reports/baseline-testing.txt
+wp_root: /var/www/wordpress
 app_port: 80
 wp_site_url: https://testing.migrationent-lab.click
 db_identifier: migrationent-testing-db # Ansible asks AWS for its address + admin secret

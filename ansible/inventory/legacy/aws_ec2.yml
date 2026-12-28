@@ -1,0 +1,17 @@
+# Dynamic inventory for the LEGACY "office": the fake old server and the office router.
+# Found by their Name tags, the same way testing finds its WordPress server.
+plugin: amazon.aws.aws_ec2
+regions:
+  - eu-west-2
+filters:
+  "tag:Name":
+    - migrationent-legacy-router
+    - migrationent-legacy-wordpress
+  instance-state-name: running
+hostnames:
+  - instance-id
+groups:
+  router: tags.Name == 'migrationent-legacy-router'
+  legacy_wordpress: tags.Name == 'migrationent-legacy-wordpress'
+compose:
+  ansible_aws_ssm_instance_id: instance_id

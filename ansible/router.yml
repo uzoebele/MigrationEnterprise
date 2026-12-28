@@ -1,0 +1,138 @@
+# Turns the Ubuntu "office router" into the office end of the AWS Site-to-Site VPN:
+#   strongSwan = the 2 encrypted IPsec tunnels
+#   FRR (BGP)  = swaps routes with AWS and fails over to tunnel 2 automatically
+#
+# Run from WSL, in the ansible/ folder:
+#   ansible-playbook -i inventory/legacy/aws_ec2.yml router.yml
+
+- name: Configure the office VPN router
+  hosts: router
+  become: true
+
+  tasks:
+    # ---------- 1. Software ----------
+    - name: Install strongSwan (IPsec) and FRR (BGP)
+      ansible.builtin.apt:
+        name:
+          - charon-systemd # the strongSwan daemon, run by systemd
+          - strongswan-swanctl # its config tool
+          - frr # the routing (BGP) suite
+        state: present
+        update_cache: true
+
+    # ---------- 2. Make Linux act as a router ----------
+    - name: Forward traffic for others, and allow replies to come back on either tunnel
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-vpn.conf
+        mode: "0644"
+        content: |
+          net.ipv4.ip_forward = 1
+          net.ipv4.conf.all.rp_filter = 2
+          net.ipv4.conf.default.rp_filter = 2
+      notify: Apply sysctl
+
+    # ---------- 3. One virtual "cable" per tunnel ----------
+    - name: Script that creates the tunnel interfaces xfrm1 and xfrm2
+      ansible.builtin.template:
+        src: templates/router/vpn-interfaces.sh.j2
+        dest: /usr/local/sbin/vpn-interfaces.sh
+        mode: "0755"
+      notify: Recreate tunnel interfaces
+
+    - name: Run that script at every boot, before strongSwan and FRR start
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/vpn-interfaces.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=XFRM interfaces for the AWS VPN tunnels
+          After=network-online.target
+          Wants=network-online.target
+          Before=strongswan.service frr.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/vpn-interfaces.sh
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start the tunnel interfaces
+      ansible.builtin.systemd_service:
+        name: vpn-interfaces
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # ---------- 4. strongSwan: the 2 IPsec tunnels ----------
+    - name: Don't let strongSwan add its own routes (BGP decides the routes)
+      ansible.builtin.copy:
+        dest: /etc/strongswan.d/charon-no-routes.conf
+        mode: "0644"
+        content: |
+          charon {
+            install_routes = no
+          }
+          charon-systemd {
+            install_routes = no
+          }
+      notify: Restart strongSwan
+
+    - name: Read the 2 tunnel passwords from Secrets Manager (on your PC, kept in memory only)
+      ansible.builtin.set_fact:
+        vpn_psks: "{{ lookup('amazon.aws.aws_secret', vpn_secret_arn, region=aws_region) | from_json }}"
+      no_log: true # never print passwords
+
+    - name: Tunnel config + passwords
+      ansible.builtin.template:
+        src: templates/router/swanctl.conf.j2
+        dest: /etc/swanctl/conf.d/aws.conf
+        mode: "0600" # only root can read it: it holds the passwords
+      no_log: true
+      notify: Restart strongSwan
+
+    # ---------- 5. FRR: BGP over the tunnels ----------
+    - name: Switch on FRR's BGP daemon
+      ansible.builtin.lineinfile:
+        path: /etc/frr/daemons
+        regexp: "^bgpd="
+        line: bgpd=yes
+      notify: Restart FRR
+
+    - name: BGP config
+      ansible.builtin.template:
+        src: templates/router/frr.conf.j2
+        dest: /etc/frr/frr.conf
+        owner: frr
+        group: frr
+        mode: "0640"
+        validate: vtysh -C -f %s # refuse to install a broken config
+      notify: Restart FRR
+
+    # ---------- 6. Running ----------
+    - name: strongSwan and FRR are running and start at boot
+      ansible.builtin.service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop: [strongswan, frr]
+
+  handlers:
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl --system
+      changed_when: true
+
+    - name: Recreate tunnel interfaces
+      ansible.builtin.command: /usr/local/sbin/vpn-interfaces.sh
+      changed_when: true
+
+    - name: Restart strongSwan
+      ansible.builtin.service:
+        name: strongswan
+        state: restarted
+
+    - name: Restart FRR
+      ansible.builtin.service:
+        name: frr
+        state: restarted

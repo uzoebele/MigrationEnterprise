@@ -1,0 +1,49 @@
+# Managed by Ansible (ansible/router.yml). The office end of the AWS Site-to-Site VPN.
+# 2 tunnels, each tied to its own interface (if_id). Routes are decided by BGP (FRR), not here.
+#
+#   version = 2          IKEv2 only
+#   proposals            AES-256 encryption, SHA-256 integrity, DH group 14 (modp2048)
+#   dpd_delay            "are you still there?" every 10 seconds
+#   start_action/close_action/dpd_action  connect at start, and reconnect whenever it drops
+
+connections {
+{% for t in vpn_tunnels %}
+  aws-{{ t.name }} {
+    version = 2
+    remote_addrs = {{ t.aws_outside_ip }}
+    proposals = aes256-sha256-modp2048
+    dpd_delay = 10s
+
+    local {
+      auth = psk
+      id = {{ office_public_ip }}
+    }
+    remote {
+      auth = psk
+      id = {{ t.aws_outside_ip }}
+    }
+
+    children {
+      aws-{{ t.name }} {
+        local_ts = 0.0.0.0/0
+        remote_ts = 0.0.0.0/0
+        esp_proposals = aes256-sha256-modp2048
+        if_id_in = {{ t.if_id }}
+        if_id_out = {{ t.if_id }}
+        start_action = start
+        dpd_action = restart
+        close_action = start
+      }
+    }
+  }
+{% endfor %}
+}
+
+secrets {
+{% for t in vpn_tunnels %}
+  ike-{{ t.name }} {
+    id = {{ t.aws_outside_ip }}
+    secret = "{{ vpn_psks[t.aws_outside_ip] }}"
+  }
+{% endfor %}
+}

@@ -1,0 +1,24 @@
+! Managed by Ansible (ansible/router.yml).
+! BGP: the office router and AWS tell each other which networks they have.
+! Same neighbour on both tunnels, so if tunnel 1 dies, routes move to tunnel 2 by themselves.
+frr defaults traditional
+hostname office-router
+log syslog informational
+!
+router bgp {{ office_asn }}
+ bgp router-id {{ ansible_facts['default_ipv4']['address'] }}
+ no bgp ebgp-requires-policy
+{% for t in vpn_tunnels %}
+ neighbor {{ t.aws_inside_ip }} remote-as {{ aws_asn }}
+ neighbor {{ t.aws_inside_ip }} description AWS {{ t.name }}
+ neighbor {{ t.aws_inside_ip }} timers 10 30
+{% endfor %}
+ !
+ address-family ipv4 unicast
+{% for n in office_networks %}
+  network {{ n }}
+{% endfor %}
+ exit-address-family
+!
+line vty
+!

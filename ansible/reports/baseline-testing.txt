@@ -1,0 +1,13 @@
+== COUNTS ==
+posts:       21
+pages:       7
+pictures:    9
+comments:    31
+users:       3
+upload files: 9
+
+== FINGERPRINTS (SHA-256) ==
+posts+pages: 990bcfcbc4eb7bf5847c0d5a6bc7db32639ab05595339b6ba7ec7cc8da55903f
+users:       0ee17ea594a5868804bd6d39c95707d19bc4aace9c4c670907bfe3d4cbe1e807
+comments:    b95f94b314f5e00683427ee03c63faae0018c872c9a0c7d982fce348620196a5
+upload files: 570070ba00441645f4b11ecc521f1732f1e6b94ecf056da031d0a736746ce119

@@ -1,0 +1,177 @@
+# THE MIGRATION: old office WordPress (MariaDB on one box) -> AWS testing (EC2 + RDS MySQL).
+#
+#   Play 1, OLD server:   freeze the site, pack the pictures, upload them to the migration bucket
+#   Play 2, NEW server:   copy the database THROUGH THE VPN into RDS, unpack the pictures,
+#                         change the site address inside the data
+#
+# Uses BOTH inventories, so Ansible can see the old and the new server in one run.
+# Run from WSL, in the ansible/ folder:
+#   ansible-playbook -i inventory/legacy/aws_ec2.yml -i inventory/testing/aws_ec2.yml migrate.yml
+#
+# Afterwards, prove nothing was lost:
+#   ansible-playbook -i inventory/testing/aws_ec2.yml baseline.yml -e target=wordpress
+#   diff reports/baseline-legacy.txt reports/baseline-testing.txt
+
+# ======================= PLAY 1: the OLD server =======================
+- name: "Migration 1/2: prepare the old site"
+  hosts: legacy_wordpress
+  become: true
+
+  vars:
+    wp: /usr/local/bin/wp --allow-root --path={{ wp_root }}
+
+  tasks:
+    - name: FREEZE the old site (maintenance mode), so nothing changes during the move
+      ansible.builtin.shell:
+        cmd: "{{ wp }} maintenance-mode is-active || {{ wp }} maintenance-mode activate"
+      changed_when: true
+
+    - name: Pack the pictures (wp-content/uploads) into one file
+      ansible.builtin.command:
+        cmd: tar -czf /tmp/uploads.tar.gz -C {{ wp_root }}/wp-content uploads
+      changed_when: true
+
+    - name: Upload the pictures to the encrypted migration bucket
+      ansible.builtin.command:
+        cmd: aws s3 cp /tmp/uploads.tar.gz s3://{{ migration_bucket }}/uploads.tar.gz --region {{ aws_region }}
+      changed_when: true
+
+# ======================= PLAY 2: the NEW server =======================
+- name: "Migration 2/2: load the new site"
+  hosts: wordpress
+  become: true
+
+  vars:
+    wp: /usr/local/bin/wp --allow-root --path={{ wp_root }}
+    work: /root/migration # private working folder on the new server
+    old_server: "{{ groups['legacy_wordpress'][0] }}"
+    old_db_host: "{{ hostvars[old_server]['ansible_facts']['default_ipv4']['address'] }}" # 10.99.1.x, over the VPN
+    old_site_url: "http://{{ old_db_host }}"
+    old_secret_name: "{{ hostvars[old_server]['wordpress_secret_name'] }}"
+    migration_bucket: "{{ hostvars[old_server]['migration_bucket'] }}"
+
+  tasks:
+    # ---------- Tools ----------
+    - name: PHP on the command line + WP-CLI
+      ansible.builtin.dnf:
+        name: php-cli
+        state: present
+
+    - name: WP-CLI
+      ansible.builtin.get_url:
+        url: https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+        dest: /usr/local/bin/wp
+        mode: "0755"
+
+    - name: Private working folder
+      ansible.builtin.file:
+        path: "{{ work }}"
+        state: directory
+        mode: "0700"
+
+    # ---------- Logins (read on your PC from Secrets Manager, kept in memory only) ----------
+    - name: Ask AWS for the RDS address
+      amazon.aws.rds_instance_info:
+        db_instance_identifier: "{{ db_identifier }}"
+        region: "{{ aws_region }}"
+      delegate_to: localhost
+      become: false
+      register: rds
+
+    - name: Read the old and new database logins
+      ansible.builtin.set_fact:
+        rds_host: "{{ rds.instances[0].endpoint.address }}"
+        old_db: "{{ lookup('amazon.aws.aws_secret', old_secret_name, region=aws_region) | from_json }}"
+        new_db: "{{ lookup('amazon.aws.aws_secret', db_app_secret_name, region=aws_region) | from_json }}"
+      no_log: true
+
+    # ---------- Database: old MariaDB --(VPN)--> dump file --> RDS MySQL ----------
+    - name: Copy the database
+      block:
+        # Password files (0600, root only) so passwords never appear on a command line.
+        - name: Login file for the OLD database (read-only migration user)
+          ansible.builtin.copy:
+            dest: "{{ work }}/old.cnf"
+            mode: "0600"
+            content: |
+              [client]
+              user={{ old_db.migrator_user }}
+              password={{ old_db.migrator_password }}
+          no_log: true
+
+        - name: Login file for the NEW database (RDS)
+          ansible.builtin.copy:
+            dest: "{{ work }}/new.cnf"
+            mode: "0600"
+            content: |
+              [client]
+              user={{ new_db.username }}
+              password={{ new_db.password }}
+          no_log: true
+
+        - name: Dump the old database THROUGH THE VPN (consistent snapshot, no locking)
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail &&
+              mysqldump --defaults-extra-file={{ work }}/old.cnf --host={{ old_db_host }}
+              --single-transaction --no-tablespaces --default-character-set=utf8mb4 wordpress
+              | gzip > {{ work }}/wordpress.sql.gz
+            executable: /bin/bash
+          changed_when: true
+
+        - name: Fingerprint the dump file (kept as the rollback copy)
+          ansible.builtin.command:
+            cmd: sha256sum {{ work }}/wordpress.sql.gz
+          register: dump_sum
+          changed_when: false
+
+        - name: Load it into RDS (encrypted connection)
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail &&
+              zcat {{ work }}/wordpress.sql.gz
+              | mysql --defaults-extra-file={{ work }}/new.cnf --ssl --host={{ rds_host }} wordpress
+            executable: /bin/bash
+          changed_when: true
+
+      always:
+        - name: Delete the password files, whatever happened
+          ansible.builtin.file:
+            path: "{{ work }}/{{ item }}"
+            state: absent
+          loop: [old.cnf, new.cnf]
+
+    # ---------- Pictures: migration bucket --> new server ----------
+    - name: Download the pictures from the migration bucket
+      ansible.builtin.command:
+        cmd: aws s3 cp s3://{{ migration_bucket }}/uploads.tar.gz {{ work }}/uploads.tar.gz --region {{ aws_region }}
+      changed_when: true
+
+    - name: Unpack the pictures into WordPress
+      ansible.builtin.unarchive:
+        src: "{{ work }}/uploads.tar.gz"
+        dest: "{{ wp_root }}/wp-content"
+        remote_src: true
+        owner: nginx
+        group: nginx
+
+    # ---------- Fix the site address inside the data ----------
+    # guid is skipped on purpose: WordPress says post GUIDs must never change.
+    - name: Replace the old address with the new one, everywhere in the database
+      ansible.builtin.command:
+        cmd: "{{ wp }} search-replace '{{ old_site_url }}' '{{ wp_site_url }}' --all-tables --skip-columns=guid"
+      register: replaced
+      changed_when: true
+
+    - name: Clear WordPress's cache
+      ansible.builtin.command:
+        cmd: "{{ wp }} cache flush"
+      changed_when: true
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "Database copied from {{ old_db_host }} (over the VPN) into {{ rds_host }}"
+          - "Dump fingerprint: {{ dump_sum.stdout.split()[0] }}"
+          - "{{ replaced.stdout_lines | last }}"
+          - "Next: run baseline.yml on the new site and diff the two reports."

@@ -11,6 +11,14 @@ output "router_public_ip" {
   value       = aws_eip.router.public_ip
 }
 
+output "migration_bucket" {
+  value = aws_s3_bucket.migration.bucket
+}
+
+output "wordpress_secret_name" {
+  value = aws_secretsmanager_secret.wordpress.name
+}
+
 output "ansible_bucket" {
   value = aws_s3_bucket.ansible.bucket
 }

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Managed by Ansible (ansible/router.yml).
+# One XFRM interface per AWS tunnel. Traffic routed into xfrmN is encrypted into tunnel N
+# (strongSwan ties each tunnel to its interface with the same if_id number).
+set -e
+{% for t in vpn_tunnels %}
+
+# {{ t.name }}: AWS {{ t.aws_outside_ip }}
+ip link show xfrm{{ t.if_id }} >/dev/null 2>&1 || ip link add xfrm{{ t.if_id }} type xfrm dev {{ ansible_facts['default_ipv4']['interface'] }} if_id {{ t.if_id }}
+ip addr replace {{ t.office_inside_ip }}/30 dev xfrm{{ t.if_id }}
+ip link set xfrm{{ t.if_id }} mtu 1400 up
+{% endfor %}

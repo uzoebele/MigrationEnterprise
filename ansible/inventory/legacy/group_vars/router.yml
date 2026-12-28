@@ -1,0 +1,27 @@
+# ---------- The office end of the AWS Site-to-Site VPN ----------
+# Values come from the VPN connection in the AWS console (VPC > Site-to-Site VPN > Tunnel details).
+# If the VPN connection is ever recreated, these change: update them here.
+
+office_public_ip: 18.169.59.103 # the router's Elastic IP = the customer gateway IP
+office_asn: 65000 # the customer gateway's BGP ASN
+aws_asn: 64512 # the virtual private gateway's ASN ("Amazon default ASN")
+
+# Office networks the router tells AWS about over BGP.
+office_networks:
+  - 10.99.1.0/24
+
+# Secret NAME only. Ansible reads the 2 tunnel passwords at run time; they never go in git.
+vpn_secret_arn: "arn:aws:secretsmanager:eu-west-2:669977209932:secret:s2svpn!vpn-00252f6c13cb9836f-BtwiJE-7PEUib"
+
+# Each tunnel's "Inside IPv4 CIDR" is a /30 = 4 addresses: .x0 network, .x1 AWS, .x2 office, .x3 broadcast.
+vpn_tunnels:
+  - name: tunnel1
+    if_id: 1
+    aws_outside_ip: 3.11.106.101 # AWS's public end of the tunnel
+    aws_inside_ip: 169.254.202.93 # AWS's BGP address inside the tunnel
+    office_inside_ip: 169.254.202.94 # our BGP address inside the tunnel
+  - name: tunnel2
+    if_id: 2
+    aws_outside_ip: 18.168.191.45
+    aws_inside_ip: 169.254.206.189
+    office_inside_ip: 169.254.206.190
